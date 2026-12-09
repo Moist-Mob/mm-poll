@@ -2,30 +2,34 @@ import { resolve } from 'node:path';
 
 import express, { type Express } from 'express';
 import bodyParser from 'body-parser';
-import cookieParser from 'cookie-parser';
 import expressSession from 'express-session';
-import createMemoryStore from 'memorystore';
 import Debug from 'debug';
 import { nanoid } from 'nanoid';
 
 import { Env } from './config.js';
 import { ExpressContext, PDeps } from './deps.js';
-import { TwitchUser } from './jwt.js';
-import { admins } from './util.js';
+import { type OauthFlow, type TwitchUser } from './user.js';
+import { SqliteSessionStore } from './session-store.js';
 
 declare module 'express-session' {
   interface SessionData {
-    authRedirect?: {
-      returnTo: string;
-    };
+    // per-session CSRF token, embedded in forms and checked on POST
     localId: string;
     user?: TwitchUser;
-    admin: boolean;
+    // an oauth login in flight (see routers/auth.ts)
+    oauth?: OauthFlow;
   }
 }
 
-export const initExpress = async ({ config, liquid, JWT }: PDeps<'config' | 'liquid' | 'JWT'>): Promise<Express> => {
+export const initExpress = async ({
+  config,
+  liquid,
+  secrets,
+  kysely,
+}: PDeps<'config' | 'liquid' | 'secrets' | 'kysely'>): Promise<Express> => {
   const debug = Debug('vote:express');
+
+  const { session: sessionSecrets } = await secrets.load();
 
   const app = express();
   app.locals.site = {
@@ -34,43 +38,37 @@ export const initExpress = async ({ config, liquid, JWT }: PDeps<'config' | 'liq
   } as ExpressContext['site'];
 
   app.disable('x-powered-by');
+  // we sit behind a reverse proxy that terminates TLS; trust its
+  // X-Forwarded-* headers so `req.secure` (and thus cookie flags) is right
+  app.set('trust proxy', 1);
 
-  {
-    // we're not using sessions for anything other than nonces...
-    const MemoryStore = createMemoryStore(expressSession);
-    const store = new MemoryStore({
-      checkPeriod: 86400_000, // prune expired entries every 24h
-    });
-    const session = expressSession({
-      cookie: { maxAge: 7 * 86400_000 },
-      store,
+  app.use(
+    expressSession({
+      cookie: {
+        maxAge: 7 * 86400_000,
+        httpOnly: true,
+        // NOT 'strict': the OAuth return from twitch is a cross-site
+        // navigation and strict cookies aren't sent on it (nor on the
+        // redirect that follows), which orphans the freshly logged-in session
+        sameSite: 'lax',
+        // secure when the (proxied) request is https, but still works on
+        // plain http for local runs
+        secure: 'auto',
+      },
+      store: new SqliteSessionStore(kysely),
       resave: false,
-      secret: 'hi',
+      secret: sessionSecrets.secret.unwrap(),
       saveUninitialized: false,
-    });
-    app.use(session);
-  }
-  app.use(cookieParser());
+    })
+  );
 
   app.use((req, res, next) => {
-    if (!Object.prototype.hasOwnProperty.call(req.session, 'localId')) {
+    // per-session CSRF token. Only logged-in sessions need one (every POST
+    // requires a user), so anonymous visits never materialize a session row.
+    // The login callback mints it; this is the backstop.
+    if (req.session.user && !req.session.localId) {
       req.session.localId = nanoid();
     }
-
-    // we're only using memory for session storage, so we stash the user
-    // info in a JWT in a cookie for recovery
-    const user = req.session.user ?? JWT.verifyUser(req.cookies['twitch-user']);
-    req.session.user = user;
-    req.session.admin = user && user.user_id in admins;
-
-    if (!user) {
-      res.clearCookie('twitch-user');
-    } else if (!Object.prototype.hasOwnProperty.call(req.cookies, 'twitch-user')) {
-      const [cookie, expires] = JWT.signUser(user);
-      console.log('setting cookie');
-      res.cookie('twitch-user', cookie, { expires: expires.toJSDate() });
-    }
-
     next();
   });
 
@@ -90,9 +88,6 @@ export const initExpress = async ({ config, liquid, JWT }: PDeps<'config' | 'liq
 
   app.engine('liquid', liquid);
   app.set('view engine', 'liquid');
-
-  // const favicon = require('serve-favicon');
-  // app.use(favicon(PATH.join(__dirname, '..', 'static', 'favicon.ico')));
 
   return app;
 };

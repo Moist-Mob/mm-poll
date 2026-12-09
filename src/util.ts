@@ -1,9 +1,9 @@
 import { Static, TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import type { Request, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import humanizeDuration from 'humanize-duration';
 
-import type { TwitchUser } from './jwt.js';
+import type { TwitchUser } from './user.js';
 
 export const DunkOrSlam_uid = '241636';
 
@@ -12,11 +12,18 @@ export const admins = Object.assign(Object.create(null), {
   '25022069': true, // myndzi
 });
 
+// derived from the logged-in user, never stored
+export const isAdmin = (user: TwitchUser | undefined): boolean => user !== undefined && user.user_id in admins;
+
 export const assertSchema = <T extends TSchema>(schema: T, data: unknown): Static<T> => {
   if (Value.Check(schema, data)) return data;
   const errs: string = [...Value.Errors(schema, data)].map(e => `${e.path}: ${e.message}`).join('\n');
   throw new Error('Invalid data:\n' + errs);
 };
+
+// express types route params as string | string[] (repeated segments); we only
+// ever declare single-segment params, so take the first
+export const param = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 
 export const asInt = (v: string | undefined): number | undefined => {
   if (typeof v !== 'string') return undefined;
@@ -48,13 +55,35 @@ export type Context = {
 
 export const context = <T = {}>(req: Request, extra: T = {} as T): Context & T => ({
   user: req.session.user,
-  admin: req.session.admin,
+  admin: isAdmin(req.session.user),
   localId: req.session.localId,
   ...extra,
 });
 
 export const sendError = (res: Response, error: string) => {
   res.redirect(`/error?msg=${encodeURIComponent(error)}`);
+};
+
+// check csrf-token and user on form POSTs
+export const validatePost: RequestHandler = (req, res, next) => {
+  const sessionToken = req.session.localId;
+  const formToken = req.body['csrf-token'];
+
+  if (!formToken || !sessionToken || formToken !== sessionToken) {
+    console.error('bad csrf token');
+    sendError(res, 'Invalid submission');
+    return;
+  }
+  // the token is per-session and deliberately not rotated on use: rotation
+  // would invalidate the forms already open in every other tab
+
+  if (!req.session.user) {
+    console.error('no user');
+    sendError(res, 'Invalid submission');
+    return;
+  }
+
+  next();
 };
 
 export const shd = humanizeDuration.humanizer({
@@ -79,16 +108,26 @@ export const shd = humanizeDuration.humanizer({
 
 export type Eligibility = true | [ms_to_wait: number, human_msg: string];
 
-export const isEligible = (user: TwitchUser): Eligibility => {
+export const DAY_MS = 86400_000;
+
+// human form of the configured follow-age requirement, e.g. "7 days"
+export const followAgeText = (followAgeDays: number): string => shd(followAgeDays * DAY_MS);
+
+// the rule a viewer must meet, phrased for display
+export const followRuleText = (followAgeDays: number): string =>
+  followAgeDays > 0
+    ? `Must be a follower for ${followAgeText(followAgeDays)} to participate`
+    : 'Must follow the channel to participate';
+
+export const isEligible = (user: TwitchUser, followAgeDays: number): Eligibility => {
   if (user.user_id in admins) return true;
-  const followed_on = user.followed_on < 0 ? -Infinity : Date.now() - user.followed_on;
-  const eligible_on = followed_on + 86400_000 * 7;
-  const diff = Date.now() - eligible_on;
 
-  if (isFinite(eligible_on) && diff > 0) return true;
+  // followed_on < 0 means "does not follow"
+  if (user.followed_on < 0) return [Infinity, followRuleText(followAgeDays)];
 
-  const msg = isFinite(diff)
-    ? 'Eligible to participate in ' + shd(diff)
-    : 'Must be a follower for 7 days to participate';
-  return [diff, msg];
+  const eligible_on = user.followed_on + followAgeDays * DAY_MS;
+  const ms_to_wait = eligible_on - Date.now();
+  if (ms_to_wait <= 0) return true;
+
+  return [ms_to_wait, 'Eligible to participate in ' + shd(ms_to_wait)];
 };

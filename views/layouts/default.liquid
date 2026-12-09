@@ -3,17 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-    <link
-      rel="icon"
-      type="image/png"
-      sizes="32x32"
-      href="/favicon-32x32.png">
-    <link
-      rel="icon"
-      type="image/png"
-      sizes="16x16"
-      href="/favicon-16x16.png">
+    <link rel="icon" type="image/png" href="/favicon-96x96.png" sizes="96x96" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <link rel="stylesheet" href="/css/style.css">
+    {% block head %}{% endblock %}
     <title>{{ title | escape }}</title>
   </head>
   <body class="bg-sky-900 text-zinc-300">
@@ -21,18 +17,14 @@
       <nav>
         {% render "navbar"
           , user: user
-          , admin: admin
-          , poll: poll %}
+          , admin: admin %}
       </nav>
-      <div class="content mt-8 p-4 prose prose-zinc prose-invert mx-auto w-full max-w-screen-sm">
+      <div class="content mt-8 p-4 prose prose-zinc prose-invert mx-auto w-full {% block width %}max-w-screen-sm{% endblock %}">
         {% block content %}
         {% endblock %}
       </div>
     </div>
     {% block footer %}
     {% endblock %}
-    <!-- Alpine Core -->
-    <script defer src="//cdn.jsdelivr.net/npm/@ryangjchandler/alpine-clipboard@2.3.0/dist/alpine-clipboard.js"></script>
-    <script defer src="//cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
   </body>
 </html>

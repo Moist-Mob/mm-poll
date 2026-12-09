@@ -8,10 +8,11 @@ import { initSiteRoutes } from './routers/site.js';
 import { initSecrets } from './config/secrets.js';
 import { initAuthRoutes } from './routers/auth.js';
 import { initTwurple } from './twurple.js';
-import { initJWT } from './jwt.js';
 import { initPoll } from './poll.js';
 import { initDb } from './db.js';
 import { initApiRoutes } from './routers/api.js';
+import { initNominateRoutes } from './routers/nominate.js';
+import { initNominations } from './nomination.js';
 
 import Debug from 'debug';
 
@@ -31,9 +32,9 @@ import Debug from 'debug';
   const apiClient = await initTwurple({ secrets });
 
   const liquid = initLiquid({ config });
-  const JWT = await initJWT({ secrets });
-  const app = await initExpress({ config, liquid, JWT });
-  const poll = initPoll({ kysely });
+  const app = await initExpress({ config, liquid, secrets, kysely });
+  const poll = initPoll({ kysely, config });
+  const nominations = initNominations({ kysely, config });
 
   const { mount: mountAuth, authRedirect } = await initAuthRoutes({ config, secrets, apiClient });
   mountAuth(app, '/auth');
@@ -41,7 +42,10 @@ import Debug from 'debug';
   const { mount: mountApi } = initApiRoutes({ poll });
   mountApi(app, '/api');
 
-  const { mount: mountSite } = initSiteRoutes({ poll, authRedirect });
+  const { mount: mountNominate } = initNominateRoutes({ nominations, authRedirect, apiClient, config });
+  mountNominate(app, '/nominate');
+
+  const { mount: mountSite } = initSiteRoutes({ poll, authRedirect, config });
   mountSite(app, '/');
 
   const server = createServer(app);

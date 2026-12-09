@@ -1,34 +1,65 @@
 import express from 'express';
-import type { Request, RequestHandler, Application } from 'express';
-import { nanoid } from 'nanoid';
+import type { Application } from 'express';
+
+import { Type as T } from '@sinclair/typebox';
 
 import { type PDeps } from '../deps.js';
-import { type TwitchUser } from '../jwt.js';
-import { asInt, assertInt, isEligible, sendError, shd, shuffle } from '../util.js';
+import {
+  asInt,
+  assertInt,
+  assertSchema,
+  context,
+  followAgeText,
+  isAdmin,
+  isEligible,
+  param,
+  sendError,
+  shd,
+  shuffle,
+  validatePost,
+} from '../util.js';
 import { UserVisibleError } from '../errors.js';
+import { KANO_SCALE, SMALL_SAMPLE } from '../kano.js';
+import { type KanoUserAnswer } from '../poll.js';
+
+// kano ballot form body: answers[o<option_id>][f|d] = "1".."5"
+// (the "o" prefix keeps qs from treating numeric keys as array indices)
+const KanoAnswers = T.Record(T.String({ pattern: '^o[0-9]+$' }), T.Object({ f: T.String(), d: T.String() }), {
+  additionalProperties: false,
+});
+
+// parse the posted `answers` object into ballot rows; throws on malformed input
+// (answer range and option ids are validated by castKanoVote)
+export const parseKanoAnswers = (body: unknown): KanoUserAnswer[] =>
+  Object.entries(assertSchema(KanoAnswers, body)).map(([key, { f, d }]) => ({
+    option_id: assertInt(key.slice(1)),
+    functional: assertInt(f) as KanoUserAnswer['functional'],
+    dysfunctional: assertInt(d) as KanoUserAnswer['dysfunctional'],
+  }));
 
 export interface SiteFns {
   mount(app: Application, path: string): void;
 }
 
-export const initSiteRoutes = ({ poll, authRedirect }: PDeps<'poll' | 'authRedirect'>): SiteFns => {
+export const initSiteRoutes = ({ poll, authRedirect, config }: PDeps<'poll' | 'authRedirect' | 'config'>): SiteFns => {
   const router = express.Router();
 
-  type Context = {
-    user?: TwitchUser;
-    admin?: boolean;
-    localId?: string;
-  };
+  router.get('/', async (req, res) => {
+    // logged out: the view shows a login prompt instead of the poll lists
+    if (!req.session.user) {
+      res.render('index', context(req));
+      return;
+    }
 
-  const context = <T = {}>(req: Request, extra: T = {} as T): Context & T => ({
-    user: req.session.user,
-    admin: req.session.admin,
-    localId: req.session.localId,
-    ...extra,
-  });
-
-  router.get('/', (req, res) => {
-    res.render('hello', context(req));
+    const { open, ended } = await poll.listPolls();
+    res.render(
+      'index',
+      context(req, {
+        // shd humanizes the magnitude, so it works for both directions
+        open: open.map(p => ({ ...p, remaining: shd(p.closes_on.diffNow().toMillis()) })),
+        ended: ended.map(p => ({ ...p, ago: shd(p.closes_on.diffNow().toMillis()) })),
+      })
+    );
   });
 
   router.get('/error', (req, res) => {
@@ -36,7 +67,7 @@ export const initSiteRoutes = ({ poll, authRedirect }: PDeps<'poll' | 'authRedir
   });
 
   router.get('/create', authRedirect, (req, res) => {
-    if (!req.session.admin) {
+    if (!isAdmin(req.session.user)) {
       sendError(res, 'Access denied');
       return;
     }
@@ -44,7 +75,7 @@ export const initSiteRoutes = ({ poll, authRedirect }: PDeps<'poll' | 'authRedir
   });
 
   router.get('/poll/:poll_id/results', async (req, res) => {
-    const poll_id = parseInt(req.params.poll_id);
+    const poll_id = asInt(param(req.params.poll_id)) ?? NaN;
     if (isNaN(poll_id)) {
       res.redirect('/');
       return;
@@ -58,9 +89,9 @@ export const initSiteRoutes = ({ poll, authRedirect }: PDeps<'poll' | 'authRedir
       }
 
       const rawResults = await poll.getResults(poll_id);
-      const ctx = context(req, rawResults);
+      const ctx = context(req, { ...rawResults, small_sample: SMALL_SAMPLE });
 
-      res.render('poll-results', ctx);
+      res.render(rawResults.kind === 'kano' ? 'kano-results' : 'poll-results', ctx);
     } catch (e) {
       console.error(e);
       res.status(404).render('error', context(req, { error: 'Poll not found' }));
@@ -68,60 +99,60 @@ export const initSiteRoutes = ({ poll, authRedirect }: PDeps<'poll' | 'authRedir
   });
 
   router.get('/poll/:poll_id', authRedirect, async (req, res) => {
-    const poll_id = parseInt(req.params.poll_id);
+    const poll_id = asInt(param(req.params.poll_id)) ?? NaN;
     if (isNaN(poll_id)) {
       res.redirect('/');
       return;
     }
     const user = req.session.user!;
-    const eligible = isEligible(user);
+    const eligible = isEligible(user, config.followAgeDays);
     try {
       const poll_ = await poll.getPoll(poll_id);
       const remaining = shd(poll_.closes_on.diffNow().toMillis());
 
       if (eligible !== true) {
-        res.render('poll-show', context(req, { remaining, eligible_msg: eligible[1]! }));
+        res.render(
+          'poll-ineligible',
+          context(req, {
+            remaining,
+            poll: poll_,
+            eligible_msg: eligible[1],
+            follow_age_days: config.followAgeDays,
+            follow_age: followAgeText(config.followAgeDays),
+          })
+        );
+        return;
+      }
+
+      if (!poll_.open) {
+        res.redirect(`/poll/${poll_id}/results`);
+        return;
+      }
+
+      if (poll_.kind === 'kano') {
+        const answers = await poll.getKanoVote(poll_, user.user_id);
+        if (answers.length > 0) {
+          res.render('kano-show', context(req, { remaining, poll: poll_, answers }));
+        } else {
+          res.render('kano-cast', context(req, { remaining, poll: poll_, scale: KANO_SCALE }));
+        }
         return;
       }
 
       const vote = await poll.getVote(poll_, user.user_id);
-      if (!poll_.open) {
-        res.redirect(`/poll/${poll_id}/results`);
-      } else if (vote.length > 0) {
+      if (vote.length > 0) {
         res.render('poll-show', context(req, { remaining, poll: poll_, ranks: vote }));
-      } else if (Object.prototype.hasOwnProperty.call(req.query, 'lofi')) {
-        res.render('poll-cast-naive', context(req, { remaining, poll: poll_, ranks: vote }));
       } else {
-        res.render('poll-cast', context(req, { remaining, poll: poll_, ranks: vote }));
+        // present the options in a random order to avoid position bias; tie-breaks
+        // in the count still use the streamer's order (option ids)
+        const shuffled = { ...poll_, options: shuffle([...poll_.options]) };
+        res.render('poll-cast', context(req, { remaining, poll: shuffled }));
       }
     } catch (e) {
       console.error(e);
       res.status(404).render('error', context(req, { error: 'Poll not found' }));
     }
   });
-
-  // check csrf-token and user
-  const validatePost: RequestHandler = (req, res, next) => {
-    const sessionToken = req.session.localId;
-    const formToken = req.body['csrf-token'];
-
-    if (!formToken || !sessionToken || formToken !== sessionToken) {
-      console.error('bad csrf token');
-      sendError(res, 'Invalid submission');
-      return;
-    }
-    // we've used this token, make a new one
-    req.session.localId = nanoid();
-
-    const user = req.session.user;
-    if (!user) {
-      console.error('no user');
-      sendError(res, 'Invalid submission');
-      return;
-    }
-
-    next();
-  };
 
   router.post('/vote', validatePost, async (req, res) => {
     const user = req.session.user!;
@@ -142,7 +173,7 @@ export const initSiteRoutes = ({ poll, authRedirect }: PDeps<'poll' | 'authRedir
 
     try {
       const ranks_option_ids = ranks.map(assertInt);
-      await poll.castVote(req.body.poll_id, user, ranks_option_ids);
+      await poll.castVote(poll_id, user, ranks_option_ids);
     } catch (e) {
       if (e instanceof UserVisibleError) {
         sendError(res, e.message);
@@ -155,8 +186,62 @@ export const initSiteRoutes = ({ poll, authRedirect }: PDeps<'poll' | 'authRedir
     res.redirect(`/poll/${poll_id}`);
   });
 
+  router.post('/vote/kano', validatePost, async (req, res) => {
+    const user = req.session.user!;
+
+    const poll_id = asInt(req.body.poll_id);
+    if (!poll_id) {
+      console.error('no poll_id');
+      sendError(res, 'Invalid submission');
+      return;
+    }
+
+    let answers: KanoUserAnswer[];
+    try {
+      answers = parseKanoAnswers(req.body.answers);
+    } catch (e) {
+      console.error('bad kano answers', e);
+      sendError(res, 'You must answer both questions for every item!');
+      return;
+    }
+
+    try {
+      await poll.castKanoVote(poll_id, user, answers);
+    } catch (e) {
+      if (e instanceof UserVisibleError) {
+        sendError(res, e.message);
+      } else {
+        console.error('other error', e);
+        sendError(res, '(Server error)');
+      }
+      return;
+    }
+    res.redirect(`/poll/${poll_id}`);
+  });
+
+  router.post('/poll/:poll_id/close', validatePost, async (req, res) => {
+    if (!isAdmin(req.session.user)) {
+      console.error('refusing to close poll: non-admin');
+      sendError(res, 'Access denied');
+      return;
+    }
+    const poll_id = asInt(param(req.params.poll_id));
+    if (!poll_id) {
+      sendError(res, 'Invalid submission');
+      return;
+    }
+
+    try {
+      await poll.closePoll(poll_id);
+      res.redirect(`/poll/${poll_id}/results`);
+    } catch (e) {
+      console.error('failed to close poll', e);
+      sendError(res, '(Server error)');
+    }
+  });
+
   router.post('/create', validatePost, async (req, res) => {
-    if (!req.session.admin) {
+    if (!isAdmin(req.session.user)) {
       console.error('refusing to create poll: non-admin');
       sendError(res, 'Access denied');
       return;

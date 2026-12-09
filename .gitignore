@@ -4,3 +4,5 @@
 *.sqlite
 /secrets.json
 *.bak
+/.claude
+/public/vendor

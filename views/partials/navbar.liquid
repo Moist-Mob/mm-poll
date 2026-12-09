@@ -1,48 +1,39 @@
-<div class="h-[3rem] flex flex-row items-center gap-4 text-zinc-300 bg-zinc-800 pr-4 [&>*]:py-3">
-  <img src="/img/dnkHappy.png" class="w-10 h-10 ml-3 mr-2 !py-0 self-end">
-  <h2 class="text-lg mr-6">Moist Polls</h2>
+{% comment %}
+  identity only: logo, site name, site-wide links (admin's Create, everyone's
+  Nominate), and who's logged in. Per-poll actions live in the poll-title
+  partial instead.
+{% endcomment %}
+<div class="min-h-[3rem] flex flex-row flex-wrap items-center gap-x-4 gap-y-1 px-3 text-zinc-300 bg-zinc-800">
+  <a
+    href="/"
+    tabindex="9"
+    class="self-stretch flex flex-row items-center gap-x-4 mr-2 sm:mr-6 hover:text-zinc-100">
+    <img src="/img/dnkHappy.png" class="w-10 h-10 self-end shrink-0">
+    <h2 class="text-lg my-0 whitespace-nowrap">Moist Polls</h2>
+  </a>
+  {% comment %} Nominate first, so it sits in the same spot for everyone {% endcomment %}
+  <a
+    tabindex="9"
+    class="py-3 hover:text-zinc-100"
+    href="/nominate">Nominate</a>
   {% if admin %}
     <a
       tabindex="9"
-      class="hover:text-zinc-100"
+      class="py-3 hover:text-zinc-100"
       href="/create">Create</a>
   {% endif %}
-  <div class="ml-auto flex flex-row gap-4 items-center">
-    {% if poll %}
-      <div x-data="{
-        copied: false,
-        timeout: null,
-        copy() {
-          const url = new URL('/poll/{{ poll.poll_id }}', window.location.origin);
-          $clipboard(url.toString());
-
-          this.copied = true;
-
-          clearTimeout(this.timeout);
-          this.timeout = setTimeout(() => {
-            this.copied = false;
-          }, 3000);
-        }
-      }">
-        <button
-          class="px-3 py-1 min-w-28 rounded-lg text-zinc-100 focus:outline-none bg-orange-500 hover:bg-orange-400 focus:bg-orange-400"
-          :class="copied ? 'bg-zinc-600 hover:bg-zinc-600 focus:bg-zinc-600' : ''"
-          x-on:click="copy"
-          x-text="copied ? `Copied!` : `Copy link`">Copy link</button>
-      </div>
-
-    {% endif %}
+  <div class="ml-auto flex flex-row items-center gap-x-1 whitespace-nowrap">
     {% if user %}
       <span>{{ user.login | escape }}</span>
-      <span>|</span>
+      <span class="mx-1">|</span>
       <a
         tabindex="10"
-        class="hover:text-zinc-100"
+        class="py-3 px-1 hover:text-zinc-100"
         href="/auth/logout">Log out</a>
     {% else %}
       <a
         tabindex="10"
-        class="hover:text-zinc-100"
+        class="py-3 px-1 hover:text-zinc-100"
         href="/auth/login">
         <span class="inline-block w-4 h-4 relative top-[2px] [&_.st0]:fill-white [&_.st1]:fill-twitch-purple">
 <!-- esthetic-ignore-next-->
