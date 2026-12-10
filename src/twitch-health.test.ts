@@ -52,9 +52,18 @@ describe('twitch token health', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('treats an error (network, refresh) as a failure', async () => {
-    const { health } = setup([new Error('fetch failed')]);
-    expect(await health.check()).toEqual({ ok: false, reason: 'fetch failed' });
+  it('treats an error (network, refresh) as a failure, without its message', async () => {
+    // as twurple's HTTP errors do: the request's URL, secrets and all
+    class HttpStatusCodeError extends Error {}
+    const secret = 'client_secret=s3cr3t&refresh_token=r3fr3sh';
+    const { health } = setup([new HttpStatusCodeError(`POST token?${secret} failed`)]);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const result = await health.check();
+    expect(result).toEqual({ ok: false, reason: 'token check failed' });
+    const logged = log.mock.calls.flat().join('\n');
+    expect(logged).toContain('HttpStatusCodeError');
+    expect(logged).not.toContain('s3cr3t');
+    expect(logged).not.toContain('r3fr3sh');
   });
 
   it('shares one request between concurrent checks', async () => {
