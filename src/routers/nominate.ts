@@ -3,7 +3,7 @@ import type { Application } from 'express';
 
 import { type PDeps } from '../deps.js';
 import { asInt, context, followRuleText, isAdmin, isEligible, sendError, validatePost } from '../util.js';
-import { UserVisibleError } from '../errors.js';
+import { UserVisibleError, describeError } from '../errors.js';
 
 export interface NominateFns {
   mount(app: Application, path: string): void;
@@ -69,7 +69,8 @@ export const initNominateRoutes = ({
           .map(g => ({ id: g.id, name: g.name, box_art: g.boxArtUrl })),
       });
     } catch (e) {
-      console.error('category search failed', e);
+      // not e itself: an API call can trigger a token refresh, whose errors carry secrets
+      console.error('category search failed', describeError(e));
       res.status(502).json({ error: 'search failed' });
     }
   });
@@ -94,7 +95,7 @@ export const initNominateRoutes = ({
       if (e instanceof UserVisibleError) {
         sendError(res, e.message);
       } else {
-        console.error('nomination failed', e);
+        console.error('nomination failed', describeError(e));
         sendError(res, '(Server error)');
       }
       return;

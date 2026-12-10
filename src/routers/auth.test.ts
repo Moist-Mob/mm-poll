@@ -34,6 +34,7 @@ const config: Config = {
   origin: 'http://placeholder',
   views: '',
   secrets: '',
+  dbFile: ':memory:',
   followAgeDays: 7,
 };
 
@@ -45,7 +46,13 @@ describe('auth flow', () => {
 
   beforeAll(async () => {
     kysely = await initDb(undefined, testMigrationProvider);
-    const app = await initExpress({ config, liquid, secrets, kysely });
+    const app = await initExpress({
+      config,
+      liquid,
+      secrets,
+      kysely,
+      twitchHealth: { check: async () => ({ ok: true }) },
+    });
     server = createServer(app);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

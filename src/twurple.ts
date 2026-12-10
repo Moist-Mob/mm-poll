@@ -4,8 +4,12 @@ import { ApiClient } from '@twurple/api';
 import { PDeps } from './deps.js';
 import { UpdateUserCredentials } from './config/secrets.js';
 import { Secret } from './config/secret.js';
+import { initTwitchHealth, type TwitchHealth } from './twitch-health.js';
+import { describeError } from './errors.js';
 
-export const initTwurple = async ({ secrets }: PDeps<'secrets'>): Promise<ApiClient> => {
+export const initTwurple = async ({
+  secrets,
+}: PDeps<'secrets'>): Promise<{ apiClient: ApiClient; twitchHealth: TwitchHealth }> => {
   const { app: appCreds, user: userCreds } = (await secrets.load()).twitch;
 
   const updateUserCredentials = async (newCredentials: UpdateUserCredentials): Promise<void> => {
@@ -50,17 +54,25 @@ export const initTwurple = async ({ secrets }: PDeps<'secrets'>): Promise<ApiCli
       });
       console.log(`[authProvider]: saved user credentials for userid=${userId}`);
     } catch (e) {
-      console.log(
-        `[authProvider]: failed to save user credentials for userid=${userId}: ${e instanceof Error ? e.message : String(e)}`
-      );
+      console.log(`[authProvider]: failed to save user credentials for userid=${userId}: ${describeError(e)}`);
     }
   });
 
-  authProvider.onRefreshFailure(reason => {
-    console.log(`[authProvider]: failed to refresh token: ${reason}`);
+  authProvider.onRefreshFailure((userId, error) => {
+    console.log(`[authProvider]: failed to refresh the token of userid=${userId}: ${describeError(error)}`);
   });
 
   const apiClient = new ApiClient({ authProvider });
 
-  return apiClient;
+  const twitchHealth = initTwitchHealth({
+    getToken: async () => {
+      const token = await authProvider.getAccessTokenForUser(tokenUserId);
+      if (!token) throw new Error(`no token for user ${tokenUserId}`);
+      return token.accessToken;
+    },
+    // addUserForToken has just validated it (or refreshed it)
+    checkedOk: true,
+  });
+
+  return { apiClient, twitchHealth };
 };

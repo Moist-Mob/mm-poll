@@ -26,7 +26,8 @@ export const initExpress = async ({
   liquid,
   secrets,
   kysely,
-}: PDeps<'config' | 'liquid' | 'secrets' | 'kysely'>): Promise<Express> => {
+  twitchHealth,
+}: PDeps<'config' | 'liquid' | 'secrets' | 'kysely' | 'twitchHealth'>): Promise<Express> => {
   const debug = Debug('vote:express');
 
   const { session: sessionSecrets } = await secrets.load();
@@ -41,6 +42,18 @@ export const initExpress = async ({
   // we sit behind a reverse proxy that terminates TLS; trust its
   // X-Forwarded-* headers so `req.secure` (and thus cookie flags) is right
   app.set('trust proxy', 1);
+
+  // for the container's health check: before the session middleware, so frequent checks
+  // never touch the session store. Unhealthy while the stored Twitch token fails (login
+  // and nominations need it); see twitch-health.ts for how often that's asked.
+  app.get('/healthz', async (req, res) => {
+    const twitch = await twitchHealth.check();
+    if (twitch.ok) {
+      res.type('text/plain').send('ok\n');
+    } else {
+      res.status(503).type('text/plain').send(`twitch: ${twitch.reason}\n`);
+    }
+  });
 
   app.use(
     expressSession({
@@ -79,9 +92,8 @@ export const initExpress = async ({
     });
   }
 
-  if (config.env === Env.Dev) {
-    app.use(express.static(resolve(import.meta.dirname, '..', 'public')));
-  }
+  // in every environment: nginx proxies everything, and the files are in the image
+  app.use(express.static(resolve(import.meta.dirname, '..', 'public')));
 
   app.use(bodyParser.json());
   app.use(bodyParser.urlencoded({ extended: true }));

@@ -18,6 +18,9 @@
        */
       "runtimeExecutable": "tsx",
 
+      // served directly: the origin is http://localhost:3000/ (or set ORIGIN instead)
+      "env": { "PUBLIC_HOST": "localhost" },
+
       /*
        * Open terminal when debugging starts (Optional)
        * Useful to see console.logs

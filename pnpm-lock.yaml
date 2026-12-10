@@ -26,6 +26,9 @@ importers:
       body-parser:
         specifier: ^2.3.0
         version: 2.3.0
+      debug:
+        specifier: ^4.4.3
+        version: 4.4.3
       express:
         specifier: ^5.2.1
         version: 5.2.1
@@ -81,9 +84,6 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^4.1.11
         version: 4.1.11(vitest@4.1.11)
-      debug:
-        specifier: ^4.4.3
-        version: 4.4.3
       happy-dom:
         specifier: ^20.11.6
         version: 20.11.6
