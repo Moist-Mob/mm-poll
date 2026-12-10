@@ -6,7 +6,12 @@ import Debug from 'debug';
 
 const ENV_ENVNAME = process.env.ENVNAME;
 const ENV_BIND_PORT = process.env.BIND_PORT;
+// The origin the world sees (links, the OAuth redirect): exactly one of
+//   ORIGIN       the full origin, e.g. https://poll.moistmob.com/ behind a proxy
+//   PUBLIC_HOST  its host, when the app is reached directly: http://<PUBLIC_HOST>:<BIND_PORT>/
+// (Not HOSTNAME, which Docker sets to the container's id.)
 const ENV_ORIGIN = process.env.ORIGIN;
+const ENV_PUBLIC_HOST = process.env.PUBLIC_HOST;
 const ENV_TITLE = process.env.TITLE;
 const ENV_VIEW_DIR = process.env.VIEW_DIR;
 const ENV_SECRETS_FILE = process.env.SECRETS_FILE;
@@ -41,25 +46,39 @@ const Config = T.Object({
 const HOP = (obj: any, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
 const noTrailingSlash = (str: string) => (str.endsWith('/') ? str.slice(0, -1) : str);
 
-const getOrigin = (): string => {
-  if (ENV_ORIGIN) {
-    try {
-      return new URL(ENV_ORIGIN).toString();
-    } catch (e) {
-      debug(`Invalid ORIGIN set in env: '${ENV_ORIGIN}'`);
-    }
+export const resolveOrigin = (env: { origin?: string; publicHost?: string; port: number }): string => {
+  if (env.origin && env.publicHost) {
+    throw new Error('set ORIGIN or PUBLIC_HOST, not both');
   }
-
-  // not HOSTNAME: in a container that's the container id
-  return new URL(`http://localhost:${ENV_BIND_PORT ?? '3000'}/`).toString();
+  if (!env.origin && !env.publicHost) {
+    throw new Error('set ORIGIN (the full origin, e.g. https://poll.example/) or PUBLIC_HOST (served directly)');
+  }
+  const text = env.origin ?? `http://${env.publicHost}:${env.port}/`;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error(`not a valid origin: ${env.origin ? `ORIGIN='${env.origin}'` : `PUBLIC_HOST='${env.publicHost}'`}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`not an http(s) origin: '${text}'`);
+  }
+  return url.toString();
 };
 
 export const initConfig = async (): Promise<{ config: Config; pretty: any }> => {
-  const origin = getOrigin();
+  const port = parseInt(ENV_BIND_PORT ?? '3000', 10);
+  let origin: string;
+  try {
+    origin = resolveOrigin({ origin: ENV_ORIGIN, publicHost: ENV_PUBLIC_HOST, port });
+  } catch (e) {
+    console.error(`config: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
   const env = ENV_ENVNAME ?? 'Dev';
 
   const config: Config = {
-    port: parseInt(ENV_BIND_PORT ?? '3000', 10),
+    port,
     title: ENV_TITLE ?? 'Vote',
     origin: noTrailingSlash(origin.toString()),
     env: HOP(Env, env) ? (Env as any)[env] : Env.Dev,
