@@ -7,6 +7,7 @@ import Debug from 'debug';
 import { PDeps } from '../deps.js';
 import { TwitchUser } from '../user.js';
 import { assertSchema, DunkOrSlam_uid, sendError } from '../util.js';
+import { describeError } from '../errors.js';
 
 export interface AuthFns {
   mount(app: Application, path: string): void;
@@ -154,7 +155,8 @@ export const initAuthRoutes = async ({
       req.session.localId = nanoid();
       res.redirect(oauth.returnTo);
     } catch (err) {
-      debug('oauth callback failed', err);
+      // not err itself: an API call can trigger a token refresh, whose errors carry secrets
+      debug('oauth callback failed', describeError(err));
       sendError(res, 'oauth failure');
     }
   });

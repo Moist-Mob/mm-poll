@@ -1,0 +1,14 @@
+# Allowlist: only what the image is built from.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!tsconfig.build.json
+!tailwind.config.js
+!scripts/
+!src/
+!views/
+!public/
+public/css/style.css
+public/vendor/

@@ -1,0 +1,93 @@
+# Standard build for a service deployed with moist-ops. Copy to .github/workflows/build.yml
+# (the file name is part of the signing identity mm verifies), then:
+#   - replace the `test` job's steps with the repo's own checks;
+#   - set the image action's inputs (context, image-name, smoke-args, smoke-cmd) if the
+#     defaults don't fit.
+# Building, the smoke test, publishing, signing and pruning are the Moist-Mob/ci actions
+# (public, so repos in any org can use them; pinned by commit, moved by Dependabot).
+#
+# Publishes ghcr.io/<owner>/<repo>, signed with cosign (keyless, this workflow's identity):
+#   main → :<YYYYMMDD>-<sha7>, then :stable
+#   dev  → :dev-<sha7>, then :dev
+# The immutable tag is pushed and the image signed before the floating tag moves, so
+# :stable never points at an unsigned image.
+# Pull requests and other branches build and smoke-test only; so does `act`.
+#
+# Fork pull requests: they run `test` and the image build with a read-only token and no
+# signing identity, and never publish. Keep it that way: use `pull_request`, never
+# `pull_request_target`; give this workflow no secrets; in a public repo, require approval
+# for workflows from outside contributors' forks and leave "send write tokens to workflows
+# from fork pull requests" off.
+# The weekly run rebuilds main with fresh base images, which is how Node and OS fixes arrive.
+# After each publish, `prune` deletes old versions of the image: kept are what stable and dev
+# point to, and the newest 3 releases and dev builds.
+name: build
+
+on:
+  push:
+    branches: [main, dev]
+    paths-ignore: ["**/*.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**"]
+  schedule:
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (version: packageManager)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -p tsconfig.json --noEmit
+      - run: pnpm test
+
+  image:
+    needs: test
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless signing
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      tags: ${{ steps.image.outputs.tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no token on disk during the build
+      - id: image
+        uses: Moist-Mob/ci/image@e61018e7ea223608fee97c12d2104a01b3e1952c # v1.0.0
+        with:
+          smoke-args: --read-only --tmpfs /tmp --user 1000:1000 -e ORIGIN=https://smoke.invalid/
+          # Can't be healthy without its Twitch credentials: it checks itself instead.
+          smoke-cmd: node dist/index.js --smoke
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  # Deletes what's no longer needed from the package, after each publish (pushes to main and
+  # dev, the weekly rebuild).
+  prune:
+    needs: image
+    if: needs.image.outputs.tags != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      packages: write
+    steps:
+      - uses: Moist-Mob/ci/prune@e61018e7ea223608fee97c12d2104a01b3e1952c # v1.0.0
+        with:
+          image: ${{ needs.image.outputs.image }}
+          keep: "3" # releases and dev builds
+          token: ${{ secrets.GITHUB_TOKEN }}

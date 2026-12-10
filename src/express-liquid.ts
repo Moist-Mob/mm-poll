@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Liquid } from 'liquidjs';
 
 import { Env } from './config.js';
+import { assetVersioner, registerAssetFilter } from './assets.js';
 import { ExpressContext, ExpressRenderer, PDeps } from './deps.js';
 
 export const initLiquid = ({ config }: PDeps<'config'>): ExpressRenderer => {
@@ -13,6 +14,7 @@ export const initLiquid = ({ config }: PDeps<'config'>): ExpressRenderer => {
     layouts: path.resolve(config.views, 'layouts'),
     partials: path.resolve(config.views, 'partials'),
   });
+  registerAssetFilter(engine, assetVersioner({ cache: config.env === Env.Live }));
 
   const render: ExpressRenderer = (path, options, callback): void => {
     const { _locals, site, settings, ...rest } = options as ExpressContext;

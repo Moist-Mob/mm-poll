@@ -63,6 +63,7 @@ const config: Config = {
   origin: 'http://localhost',
   views: '',
   secrets: '',
+  dbFile: ':memory:',
   followAgeDays: 7,
 };
 
@@ -78,7 +79,7 @@ describe('nominate routes', () => {
   beforeAll(async () => {
     kysely = await initDb(undefined, testMigrationProvider);
     nominations = initNominations({ kysely, config });
-    const app = await initExpress({ config, liquid, secrets, kysely });
+    const app = await initExpress({ config, liquid, secrets, kysely, twitchHealth: { check: async () => ({ ok: true }) } });
 
     // test login; the middleware then mints the csrf token, read via /token
     app.get('/test-login/:kind', (req, res) => {

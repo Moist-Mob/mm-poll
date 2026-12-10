@@ -3,7 +3,7 @@
 {% block head %}
     {% comment %} styled by our own stylesheet (see src/tailwind/style.css),
       not the library's bundled css {% endcomment %}
-    <script src="/vendor/accessible-autocomplete.min.js"></script>
+    <script src="{{ '/vendor/accessible-autocomplete.min.js' | asset }}"></script>
 {% endblock %}
 
 {% block content %}
