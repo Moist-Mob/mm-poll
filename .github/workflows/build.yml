@@ -1,0 +1,196 @@
+# Standard build for a service deployed with moist-ops. Copy to .github/workflows/build.yml
+# (the file name is part of the signing identity mm verifies), and moist-ops'
+# .github/scripts/prune-images.sh to the same path, then:
+#   - replace the `test` job's steps with the repo's own checks;
+#   - set the `image` job's env (CONTEXT, IMAGE_NAME, SMOKE_ARGS) if the defaults don't fit;
+#   - leave the image and prune steps alone: they're kept identical across repos (moist-ops
+#     checks its own copies, in .github/workflows/, against this file).
+#
+# Publishes ghcr.io/<owner>/<repo>, signed with cosign (keyless, this workflow's identity):
+#   main → :<YYYYMMDD>-<sha7>, then :stable
+#   dev  → :dev-<sha7>, then :dev
+# The immutable tag is pushed and the image signed before the floating tag moves, so
+# :stable never points at an unsigned image.
+# Pull requests and other branches build and smoke-test only; so does `act`.
+#
+# Fork pull requests: they run `test` and the image build with a read-only token and no
+# signing identity, and never publish. Keep it that way: use `pull_request`, never
+# `pull_request_target`; give this workflow no secrets; in a public repo, require approval
+# for workflows from outside contributors' forks and leave "send write tokens to workflows
+# from fork pull requests" off.
+# The weekly run rebuilds main with fresh base images, which is how Node and OS fixes arrive.
+# After each publish, `prune` deletes old versions of the image (what's kept:
+# .github/scripts/prune-images.sh).
+name: build
+
+on:
+  push:
+    branches: [main, dev]
+    paths-ignore: ["**/*.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**"]
+  schedule:
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (version: packageManager)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -p tsconfig.json --noEmit
+      - run: pnpm test
+
+  image:
+    needs: test
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless signing
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tags: ${{ steps.meta.outputs.tags }}
+    env:
+      CONTEXT: . # docker build context
+      IMAGE_NAME: "" # default: the repository's name
+      # Extra `docker run` arguments for the smoke test: dummy secrets, and ideally the way the
+      # server runs it, e.g. `--user 1000:1000 --tmpfs /data`.
+      SMOKE_ARGS: --read-only --tmpfs /tmp --user 1000:1000
+      # The app can't be healthy without its Twitch credentials: it checks itself instead.
+      SMOKE_CMD: node dist/index.js --smoke # if set: the smoke test runs this, which must exit 0, instead of waiting for health
+      PUBLISH_BRANCHES: "false" # true: also publish other branches as :branch-<name> (tests only)
+    # --- image steps: keep identical to .github/workflows/{fixture,infra}.yml in moist-ops
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no token on disk during the build
+
+      - name: Image name and tags
+        id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          name=${IMAGE_NAME:-$REPO_NAME}
+          image="ghcr.io/${OWNER,,}/${name,,}"
+          sha=${GITHUB_SHA::7}
+          # The first tag is immutable: pushed and signed before the rest move.
+          tags=""
+          if [ "$EVENT" != pull_request ] && [ -z "${ACT:-}" ]; then
+            # The full ref, so that a git tag named "main" publishes nothing.
+            case "$GITHUB_REF" in
+              refs/heads/main) tags="$(date -u +%Y%m%d)-$sha stable" ;;
+              refs/heads/dev) tags="dev-$sha dev" ;;
+              refs/heads/*) if [ "$PUBLISH_BRANCHES" = true ]; then
+                   tags="branch-$(printf %s "${GITHUB_REF#refs/heads/}" | tr -c 'A-Za-z0-9_.-' -)"
+                 fi ;;
+            esac
+          fi
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+          echo "tags=$tags" >>"$GITHUB_OUTPUT"
+          echo "image $image, tags: ${tags:-(none, not publishing)}"
+
+      - name: Build
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.source=$SOURCE" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t "$IMAGE:ci" "$CONTEXT"
+
+      - name: Smoke test (the image's HEALTHCHECK passes, or SMOKE_CMD exits 0)
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          docker image inspect -f '{{if .Config.Healthcheck}}ok{{end}}' "$IMAGE:ci" | grep -q ok ||
+            { echo "the image has no HEALTHCHECK" >&2; exit 1; }
+          # An image that can't be healthy without its secrets or the network checks itself
+          # instead: SMOKE_CMD (e.g. the app's own --smoke) must run to completion and exit 0.
+          if [ -n "$SMOKE_CMD" ]; then
+            # shellcheck disable=SC2086 # SMOKE_ARGS and SMOKE_CMD are lists of arguments
+            docker run --rm $SMOKE_ARGS "$IMAGE:ci" $SMOKE_CMD
+            exit
+          fi
+          # shellcheck disable=SC2086 # SMOKE_ARGS is a list of arguments
+          docker run -d --name smoke $SMOKE_ARGS "$IMAGE:ci" >/dev/null
+          for _ in $(seq 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' smoke)
+            [ "$status" = healthy ] && { echo "healthy"; docker rm -f smoke >/dev/null; exit 0; }
+            [ "$(docker inspect -f '{{.State.Running}}' smoke)" = true ] || break
+            sleep 1
+          done
+          echo "not healthy (status: $status)" >&2
+          docker logs smoke >&2
+          exit 1
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.meta.outputs.tags != ''
+
+      - name: Push and sign
+        if: steps.meta.outputs.tags != ''
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf %s "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          read -r first rest <<<"$TAGS"
+          docker tag "$IMAGE:ci" "$IMAGE:$first"
+          docker push -q "$IMAGE:$first"
+          digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:ci" | grep -m1 "^$IMAGE@")
+          cosign sign --yes "$digest"
+          # Only now, signed, does the floating tag move.
+          for tag in $rest; do
+            docker tag "$IMAGE:ci" "$IMAGE:$tag"
+            docker push -q "$IMAGE:$tag"
+          done
+          {
+            echo "### Published"
+            echo "\`$digest\`"
+            for tag in $TAGS; do echo "- \`$IMAGE:$tag\`"; done
+          } >>"$GITHUB_STEP_SUMMARY"
+    # --- end image steps
+
+  # Deletes what's no longer needed from the package, after each publish (pushes to main and
+  # dev, the weekly rebuild): see the step's comment for what stays.
+  prune:
+    needs: image
+    if: needs.image.outputs.tags != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.image.outputs.image }}
+      PRUNE_KEEP: "3"
+      PRUNE_DRY_RUN: "true" # lists only; set to "false" once a run's summary looks right
+    # --- prune steps: keep identical to .github/workflows/{fixture,infra}.yml in moist-ops
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Delete old versions of the image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/prune-images.sh # what's kept: see the script
+    # --- end prune steps

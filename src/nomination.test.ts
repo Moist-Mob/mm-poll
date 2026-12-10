@@ -22,6 +22,7 @@ const config: Config = {
   origin: 'http://localhost',
   views: '',
   secrets: '',
+  dbFile: ':memory:',
   followAgeDays: 7,
 };
 

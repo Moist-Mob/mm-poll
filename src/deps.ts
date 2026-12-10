@@ -7,6 +7,7 @@ import { type SecretsFileSource } from './config/secrets.js';
 import { type Database } from './db/types.js';
 import { type PollFns } from './poll.js';
 import { type NominationFns } from './nomination.js';
+import { type TwitchHealth } from './twitch-health.js';
 
 export type ExpressContext = {
   settings: any;
@@ -24,6 +25,7 @@ export type Deps = {
   liquid: ExpressRenderer;
   secrets: SecretsFileSource;
   apiClient: ApiClient;
+  twitchHealth: TwitchHealth;
   kysely: Kysely<Database>;
   poll: PollFns;
   nominations: NominationFns;

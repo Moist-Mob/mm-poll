@@ -4,8 +4,11 @@ import { ApiClient } from '@twurple/api';
 import { PDeps } from './deps.js';
 import { UpdateUserCredentials } from './config/secrets.js';
 import { Secret } from './config/secret.js';
+import { initTwitchHealth, type TwitchHealth } from './twitch-health.js';
 
-export const initTwurple = async ({ secrets }: PDeps<'secrets'>): Promise<ApiClient> => {
+export const initTwurple = async ({
+  secrets,
+}: PDeps<'secrets'>): Promise<{ apiClient: ApiClient; twitchHealth: TwitchHealth }> => {
   const { app: appCreds, user: userCreds } = (await secrets.load()).twitch;
 
   const updateUserCredentials = async (newCredentials: UpdateUserCredentials): Promise<void> => {
@@ -62,5 +65,15 @@ export const initTwurple = async ({ secrets }: PDeps<'secrets'>): Promise<ApiCli
 
   const apiClient = new ApiClient({ authProvider });
 
-  return apiClient;
+  const twitchHealth = initTwitchHealth({
+    getToken: async () => {
+      const token = await authProvider.getAccessTokenForUser(tokenUserId);
+      if (!token) throw new Error(`no token for user ${tokenUserId}`);
+      return token.accessToken;
+    },
+    // addUserForToken has just validated it (or refreshed it)
+    checkedOk: true,
+  });
+
+  return { apiClient, twitchHealth };
 };

@@ -1,0 +1,7 @@
+# Keeps the SHA-pinned actions current (base images are rebuilt weekly from floating tags).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

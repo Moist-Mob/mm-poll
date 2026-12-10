@@ -1,6 +1,4 @@
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
-
 import { initConfig } from './config.js';
 import { initExpress } from './express.js';
 import { initLiquid } from './express-liquid.js';
@@ -16,10 +14,30 @@ import { initNominations } from './nomination.js';
 
 import Debug from 'debug';
 
-(async () => {
-  const debug = Debug('vote:index');
+// --smoke: start as far as needs no secrets, network or state, then exit. For the image's
+// smoke test in CI: every module loads (the imports above), the configuration parses, the
+// migrations run (against a database in memory: the native sqlite binding, the compiled
+// migrations) and the templates render.
+const smoke = async () => {
+  const { config } = await initConfig();
+  const kysely = await initDb(':memory:');
+  await kysely.destroy();
+  const liquid = initLiquid({ config });
+  await new Promise<void>((resolve, reject) =>
+    liquid('error', { settings: { views: config.views }, _locals: {}, site: {}, message: 'smoke' }, err =>
+      err ? reject(err) : resolve()
+    )
+  );
+  console.log('smoke ok');
+};
 
-  const dbfile = resolve(import.meta.dirname, '..', 'db.sqlite');
+(async () => {
+  if (process.argv.includes('--smoke')) {
+    await smoke();
+    process.exit(0);
+  }
+
+  const debug = Debug('vote:index');
 
   const { config, pretty } = await initConfig();
   debug('Running configuration', pretty);
@@ -27,12 +45,12 @@ import Debug from 'debug';
   const secrets = initSecrets(config.secrets);
   await secrets.load();
 
-  const kysely = await initDb(dbfile);
+  const kysely = await initDb(config.dbFile);
 
-  const apiClient = await initTwurple({ secrets });
+  const { apiClient, twitchHealth } = await initTwurple({ secrets });
 
   const liquid = initLiquid({ config });
-  const app = await initExpress({ config, liquid, secrets, kysely });
+  const app = await initExpress({ config, liquid, secrets, kysely, twitchHealth });
   const poll = initPoll({ kysely, config });
   const nominations = initNominations({ kysely, config });
 
