@@ -70,7 +70,7 @@ jobs:
         with:
           persist-credentials: false # no token on disk during the build
       - id: image
-        uses: Moist-Mob/ci/image@e61018e7ea223608fee97c12d2104a01b3e1952c # main
+        uses: Moist-Mob/ci/image@e61018e7ea223608fee97c12d2104a01b3e1952c # v1.0.0
         with:
           smoke-args: --read-only --tmpfs /tmp --user 1000:1000
           # Can't be healthy without its Twitch credentials: it checks itself instead.
@@ -86,7 +86,7 @@ jobs:
     permissions:
       packages: write
     steps:
-      - uses: Moist-Mob/ci/prune@e61018e7ea223608fee97c12d2104a01b3e1952c # main
+      - uses: Moist-Mob/ci/prune@e61018e7ea223608fee97c12d2104a01b3e1952c # v1.0.0
         with:
           image: ${{ needs.image.outputs.image }}
           keep: "3" # releases and dev builds
