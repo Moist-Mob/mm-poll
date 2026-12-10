@@ -2,6 +2,8 @@ import path from 'node:path';
 
 import { Liquid } from 'liquidjs';
 
+import { registerAssetFilter } from '../assets.js';
+
 // Renders a real view (layout, partials and all) into the test DOM and runs
 // its inline scripts, so page behavior can be tested end to end: simulate
 // clicks, then inspect what the form would submit.
@@ -16,6 +18,7 @@ const engine = new Liquid({
   layouts: path.join(views, 'layouts'),
   partials: path.join(views, 'partials'),
 });
+registerAssetFilter(engine);
 
 export const renderPage = async (name: string, ctx: object): Promise<void> => {
   const html = await engine.renderFile(name, ctx);
