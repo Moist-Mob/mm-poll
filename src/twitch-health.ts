@@ -4,16 +4,16 @@
 // more often, so it reuses the last answer: a success for an hour, a failure for a few
 // minutes before trying again.
 
+import { describeError } from './errors.js';
+
 export type TwitchHealthResult = { ok: true } | { ok: false; reason: string };
 
 export type TwitchHealth = {
   check(): Promise<TwitchHealthResult>;
 };
 
-// Reasons are fixed text, never an error's message: twurple's HTTP errors carry the request,
-// whose URL holds the client secret and refresh token when a refresh fails. A reason ends up
-// in /healthz's response and in the log.
-const errorKind = (e: unknown): string => (e instanceof Error ? e.constructor.name : typeof e);
+// Reasons are fixed text, never an error's message (see describeError): a reason ends up in
+// /healthz's response and in the log.
 
 export const VALID_FOR = 60 * 60_000;
 export const RETRY_AFTER = 5 * 60_000;
@@ -44,7 +44,7 @@ export const initTwitchHealth = ({
       result = await validate(await getToken());
     } catch (e) {
       result = { ok: false, reason: 'token check failed' };
-      console.log(`[twitch-health]: token check failed (${errorKind(e)})`);
+      console.log(`[twitch-health]: token check failed: ${describeError(e)}`);
     }
     if (!result.ok && (last === undefined || last.result.ok)) {
       console.log(`[twitch-health]: unhealthy: ${result.reason}`);

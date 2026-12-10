@@ -11,6 +11,7 @@ import { initDb } from './db.js';
 import { initApiRoutes } from './routers/api.js';
 import { initNominateRoutes } from './routers/nominate.js';
 import { initNominations } from './nomination.js';
+import { describeError } from './errors.js';
 
 import Debug from 'debug';
 
@@ -74,4 +75,8 @@ const smoke = async () => {
     console.error(err);
     process.exit(1);
   });
-})();
+})().catch(e => {
+  // not the error itself, which can carry secrets: see describeError
+  console.error(`startup failed: ${describeError(e, { frames: true })}`);
+  process.exit(1);
+});
