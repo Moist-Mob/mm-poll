@@ -86,7 +86,7 @@ jobs:
     permissions:
       packages: write
     steps:
-      - uses: Moist-Mob/ci/prune@e61018e7ea223608fee97c12d2104a01b3e1952c # v1.0.0
+      - uses: Moist-Mob/ci/prune@466e8d1ae30f7730b695af41cfe680d43b6fe39b # v1.1.0
         with:
           image: ${{ needs.image.outputs.image }}
           keep: "3" # releases and dev builds
